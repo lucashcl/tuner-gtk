@@ -13,10 +13,24 @@ void main (string[] args) {
             double measured = yin.estimate (samples);
             Test.message ("%.2f Hz → %.2f Hz", hz, measured);
             assert (Math.fabs (1200 * Math.log2 (measured / hz)) < 8);
+            assert (yin.estimate_with_noise_reduction (samples) == measured);
         }
+    });
+    Test.add_func ("/pitch/noise-reduction", () => {
+        var yin = new Yin ();
+        var samples = new float[Yin.FRAME];
+        double hz = 110;
+        var random = new Rand.with_seed (2026);
         for (int i = 0; i < samples.length; i++)
-            samples[i] = (float) (0.001 * Math.sin (i));
-        assert (!new NoiseGate ().accepts (NoiseGate.measure (samples), 0));
+            samples[i] = (float) random.double_range (-0.10, 0.10);
+        assert (yin.estimate_with_noise_reduction (samples) == 0);
+
+        for (int i = 0; i < samples.length; i++)
+            samples[i] += (float) (0.12 * Math.sin (2 * Math.PI * hz * i / Yin.RATE));
+        assert (yin.estimate (samples) == 0);
+        double measured = yin.estimate_with_noise_reduction (samples);
+        Test.message ("Com ruído: %.2f Hz → %.2f Hz", hz, measured);
+        assert (Math.fabs (1200 * Math.log2 (measured / hz)) < 12);
     });
     Test.add_func ("/pitch/dominant-harmonic", () => {
         var yin = new Yin ();
@@ -47,23 +61,6 @@ void main (string[] args) {
             Test.message ("Corda: %.2f Hz → %.2f Hz", hz, measured);
             assert (Math.fabs (1200 * Math.log2 (measured / hz)) < 8);
         }
-    });
-    Test.add_func ("/pitch/noise-calibration", () => {
-        var gate = new NoiseGate ();
-        var samples = new float[Yin.FRAME];
-        for (int i = 0; i < samples.length; i++)
-            samples[i] = (float) (0.02 * Math.sin (2 * Math.PI * 120 * i / Yin.RATE));
-
-        double hum = NoiseGate.measure (samples);
-        assert (gate.accepts (hum, 0));
-        gate.start ();
-        for (int i = 0; i <= 20; i++)
-            assert (!gate.accepts (i == 4 ? -12 : hum, i * 100000));
-        assert (gate.calibrated && !gate.calibrating);
-        assert (!gate.accepts (hum, 2100000));
-        assert (gate.accepts (hum + 12, 2200000));
-        gate.reset ();
-        assert (gate.accepts (hum, 2300000));
     });
     Test.add_func ("/pitch/frequency-stability", () => {
         var reading = new Reading ();

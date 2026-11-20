@@ -1,71 +1,4 @@
 namespace Afinador {
-    public class NoiseGate : Object {
-        const double MIN_LEVEL = -48;
-        const double MARGIN = 9;
-        const int64 CALIBRATION_TIME = 2000000;
-
-        int[] levels = new int[81];
-        int frames;
-        int64 first_frame;
-
-        public bool calibrating { get; private set; }
-        public bool calibrated { get; private set; }
-        public double threshold { get; private set; default = MIN_LEVEL; }
-
-        public static double measure (float[] samples) {
-            double sum = 0;
-            double energy = 0;
-            foreach (float sample in samples) {
-                sum += sample;
-                energy += sample * sample;
-            }
-            double mean = sum / samples.length;
-            double variance = energy / samples.length - mean * mean;
-            return 10 * Math.log10 (double.max (variance, 1e-8));
-        }
-
-        public void start () {
-            for (int i = 0; i < levels.length; i++)
-                levels[i] = 0;
-            frames = 0;
-            calibrating = true;
-        }
-
-        public void cancel () {
-            calibrating = false;
-        }
-
-        public void reset () {
-            cancel ();
-            calibrated = false;
-            threshold = MIN_LEVEL;
-        }
-
-        public bool accepts (double db, int64 now) {
-            if (!calibrating)
-                return db >= threshold;
-
-            if (frames == 0)
-                first_frame = now;
-            levels[(int) Math.ceil (db.clamp (-80, 0)) + 80]++;
-            frames++;
-            if (now - first_frame >= CALIBRATION_TIME && frames >= 8) {
-                // Ignore brief peaks by using the 90th percentile.
-                int remaining = (int) Math.ceil (0.9 * frames);
-                for (int i = 0; i < levels.length; i++) {
-                    remaining -= levels[i];
-                    if (remaining <= 0) {
-                        threshold = double.max (MIN_LEVEL, i - 80 + MARGIN);
-                        break;
-                    }
-                }
-                calibrated = true;
-                calibrating = false;
-            }
-            return false;
-        }
-    }
-
     public class Yin : Object {
         public const int RATE = 12000;
         internal const int WINDOW = 640;
@@ -77,6 +10,7 @@ namespace Afinador {
         double[] raw = new double[MAX_LAG + 2];
 
         double[] taper = new double[FRAME];
+        float[] filtered = new float[FRAME];
 
         public Yin () {
             for (int i = 0; i < taper.length; i++)
@@ -94,6 +28,23 @@ namespace Afinador {
                 imaginary += sample * Math.sin (angle);
             }
             return real * real + imaginary * imaginary;
+        }
+
+        public double estimate_with_noise_reduction (float[] samples) {
+            double hz = estimate (samples);
+            if (hz > 0)
+                return hz;
+
+            // A short symmetric low-pass attenuates high-frequency noise.
+            // Keep the original harmonics available for the first estimate.
+            int last = samples.length - 1;
+            for (int i = 0; i < samples.length; i++) {
+                filtered[i] = (samples[int.max (0, i - 2)] +
+                    4 * samples[int.max (0, i - 1)] + 6 * samples[i] +
+                    4 * samples[int.min (last, i + 1)] +
+                    samples[int.min (last, i + 2)]) / 16;
+            }
+            return estimate (filtered);
         }
 
         public double estimate (float[] samples) {

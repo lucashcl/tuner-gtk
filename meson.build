@@ -3,7 +3,7 @@ project('afinador', ['vala', 'c'], version: '0.1.0',
 
 math = meson.get_compiler('c').find_library('m')
 gtk = dependency('gtk4', version: '>=4.16')
-adwaita = dependency('libadwaita-1', version: '>=1.4')
+adwaita = dependency('libadwaita-1', version: '>=1.5')
 gstreamer = dependency('gstreamer-1.0')
 gst_app = dependency('gstreamer-app-1.0')
 

@@ -8,27 +8,48 @@ namespace Afinador {
         Gtk.Label frequency = new Gtk.Label ("— Hz");
         Gtk.Label cents = new Gtk.Label ("— cents");
         Gtk.Label status = new Gtk.Label ("Aguardando uma nota");
-        Adw.ActionRow noise_row = new Adw.ActionRow ();
-        Gtk.LevelBar input_level = new Gtk.LevelBar.for_interval (0, 60);
-        Gtk.Button calibrate = new Gtk.Button.with_label ("Calibrar");
-        InputState input_state = InputState.WAITING;
+        InputState input_state = InputState.NO_AUDIO;
         Gtk.DrawingArea meter = new Gtk.DrawingArea ();
         Gtk.StringList input_names;
         Gst.Device? active_device;
         bool updating_inputs;
         uint poll_source;
-        int64 last_frame;
-        double phase;
+        const double IN_TUNE_CENTS = 2;
 
         const string[] NOTE_NAMES = { "C", "C♯", "D", "D♯", "E", "F",
                                       "F♯", "G", "G♯", "A", "A♯", "B" };
 
         public TunerWindow (Adw.Application app) {
-            Object (application: app, title: "Afinador", default_width: 480, default_height: 555,
+            Object (application: app, title: "Afinador", default_width: 480, default_height: 360,
                     icon_name: "io.github.afinador.Afinador");
 
             var toolbar = new Adw.ToolbarView ();
-            toolbar.add_top_bar (new Adw.HeaderBar ());
+            var header = new Adw.HeaderBar ();
+            toolbar.add_top_bar (header);
+
+            var menu = new GLib.Menu ();
+            menu.append ("_Preferências", "win.preferences");
+            menu.append ("_Sobre o Afinador", "win.about");
+            var menu_button = new Gtk.MenuButton ();
+            menu_button.icon_name = "open-menu-symbolic";
+            menu_button.tooltip_text = "Menu principal";
+            menu_button.update_property (Gtk.AccessibleProperty.LABEL, "Menu principal", -1);
+            menu_button.menu_model = menu;
+            header.pack_end (menu_button);
+
+            var preferences = build_preferences ();
+            var show_preferences = new SimpleAction ("preferences", null);
+            show_preferences.activate.connect (() => preferences.present (this));
+            add_action (show_preferences);
+
+            var show_about = new SimpleAction ("about", null);
+            show_about.activate.connect (() => {
+                var about = new Adw.AboutDialog ();
+                about.application_name = "Afinador";
+                about.application_icon = "io.github.afinador.Afinador";
+                about.present (this);
+            });
+            add_action (show_about);
             var body = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             toolbar.content = body;
             content = toolbar;
@@ -70,8 +91,7 @@ namespace Afinador {
             values.append (cents);
             display.append (values);
 
-            meter.content_height = 50;
-            meter.add_css_class ("tuner-meter");
+            meter.content_height = 76;
             meter.set_draw_func (draw_meter);
             display.append (meter);
 
@@ -88,8 +108,35 @@ namespace Afinador {
             status.wrap = true;
             display.append (status);
 
+            audio.devices_changed.connect (refresh_inputs);
+            audio.pitch.connect ((hz, state) => {
+                input_state = state;
+                reading.update (hz);
+                update_display ();
+            });
+            audio.failed.connect ((details) => {
+                warning ("%s", details);
+                input_state = InputState.NO_AUDIO;
+                reading.update (0);
+                update_display ();
+                status.label = "Altere a entrada nas Preferências ou tente novamente";
+                banner.revealed = true;
+            });
+
+            audio.start_monitor ();
+            refresh_inputs ();
+            capture (null);
+            poll_source = Timeout.add (32, audio.poll);
+        }
+
+        Adw.PreferencesDialog build_preferences () {
+            var dialog = new Adw.PreferencesDialog ();
+            dialog.title = "Preferências";
+            dialog.search_enabled = false;
+            var page = new Adw.PreferencesPage ();
+            dialog.add (page);
             var options = new Adw.PreferencesGroup ();
-            layout.append (options);
+            page.add (options);
 
             input.title = "Entrada de áudio";
             options.add (input);
@@ -100,23 +147,6 @@ namespace Afinador {
                     (Gst.Device?) audio.devices.get_item (input.selected - 1);
                 capture (device);
             });
-
-            noise_row.title = "Nível da entrada";
-            input_level.set_size_request (54, -1);
-            input_level.valign = Gtk.Align.CENTER;
-            noise_row.add_suffix (input_level);
-            calibrate.valign = Gtk.Align.CENTER;
-            calibrate.tooltip_text = "Medir o ruído do ambiente com as cordas abafadas";
-            calibrate.clicked.connect (() => {
-                audio.noise.start ();
-                input_state = InputState.CALIBRATING;
-                reading.update (0);
-                calibrate.sensitive = false;
-                noise_row.subtitle = "Mantenha as cordas abafadas";
-                update_display ();
-            });
-            noise_row.add_suffix (calibrate);
-            options.add (noise_row);
 
             var tuning = new Adw.ComboRow ();
             tuning.title = "Afinação";
@@ -138,44 +168,7 @@ namespace Afinador {
             });
             options.add (reference);
 
-            audio.devices_changed.connect (refresh_inputs);
-            audio.pitch.connect ((hz, state, db) => {
-                input_state = state;
-                update_input_level (db, state != InputState.NO_AUDIO);
-                reading.update (hz);
-                update_display ();
-            });
-            audio.failed.connect ((details) => {
-                warning ("%s", details);
-                input_state = InputState.WAITING;
-                update_input_level (-80, false);
-                reading.update (0);
-                update_display ();
-                status.label = "Selecione outra entrada ou tente novamente";
-                banner.revealed = true;
-            });
-
-            audio.start_monitor ();
-            refresh_inputs ();
-            capture (null);
-            poll_source = Timeout.add (32, audio.poll);
-            meter.add_tick_callback ((widget, clock) => {
-                int64 now = clock.get_frame_time ();
-                var settings = Gtk.Settings.get_default ();
-                if (reading.live && reading.note >= 0 && last_frame != 0 &&
-                    (settings == null || settings.gtk_enable_animations)) {
-                    double seconds = double.min ((now - last_frame) / 1000000.0, 0.05);
-                    double speed = Math.fabs (reading.cents) <= 1 ? 0 :
-                        reading.cents.clamp (-50, 50) * 0.045;
-                    if (speed != 0) {
-                        phase += speed * seconds;
-                        phase -= Math.floor (phase);
-                        meter.queue_draw ();
-                    }
-                }
-                last_frame = now;
-                return Source.CONTINUE;
-            });
+            return dialog;
         }
 
         void refresh_inputs () {
@@ -202,10 +195,9 @@ namespace Afinador {
         void capture (Gst.Device? device) {
             active_device = device;
             banner.revealed = false;
-            input_state = InputState.WAITING;
+            input_state = InputState.NO_AUDIO;
             reset_reading ();
             audio.capture (device);
-            update_input_level (-80, false);
         }
 
         protected override bool close_request () {
@@ -214,20 +206,8 @@ namespace Afinador {
             return base.close_request ();
         }
 
-        void update_input_level (double db, bool available = true) {
-            input_level.value = (db + 60).clamp (0, 60);
-            calibrate.sensitive = available && input_state != InputState.CALIBRATING;
-            if (input_state == InputState.CALIBRATING)
-                return;
-
-            string level = db <= -80 ? "Abaixo de −80 dBFS" : "%.0f dBFS".printf (db);
-            noise_row.subtitle = !available ? "Aguardando áudio" :
-                audio.noise.calibrated ? "%s · Limiar %.0f dBFS".printf (level, audio.noise.threshold) : level;
-        }
-
         void reset_reading () {
             reading.reset ();
-            phase = 0;
             update_display ();
         }
 
@@ -242,11 +222,10 @@ namespace Afinador {
                 cents.label = "%+.1f cents".printf (reading.cents);
             }
             if (reading.live) {
-                status.label = Math.fabs (reading.cents) <= 2 ? "Afinado" :
+                status.label = Math.fabs (reading.cents) <= IN_TUNE_CENTS ? "Afinado" :
                     reading.cents < 0 ? "Abaixo da nota" : "Acima da nota";
             } else {
-                string message = input_state == InputState.CALIBRATING ? "Medindo o ruído do ambiente" :
-                    input_state == InputState.UNCERTAIN ? "Sinal incerto" :
+                string message = input_state == InputState.UNCERTAIN ? "Sinal incerto" :
                     input_state == InputState.DETECTED ? "Confirmando a nota" : "Aguardando uma nota";
                 status.label = reading.note >= 0 ? "%s · Última leitura".printf (message) : message;
             }
@@ -254,57 +233,61 @@ namespace Afinador {
         }
 
         void draw_meter (Gtk.DrawingArea area, Cairo.Context cr, int width, int height) {
-            if (width <= 12)
+            const double radius = 12;
+            const double inset = radius + 2;
+            const double yellow_cents = 15;
+            const double red_cents = 35;
+            if (width <= 2 * inset || height <= 2 * inset)
                 return;
 
-            var ink = get_color ();
-            var accent = area.get_color ();
+            var ink = area.get_color ();
             double center = width / 2.0;
-            double span = width - 12;
+            double half_span = center - inset;
+            double rise = double.min (height - 2 * inset, half_span * 0.25);
+            double arc_radius = (half_span * half_span + rise * rise) / (2 * rise);
+            double arc_center_y = inset + arc_radius;
+            double half_angle = Math.atan2 (half_span, arc_radius - rise);
+
             double deviation = reading.cents.clamp (-50, 50);
-            bool has_note = reading.note >= 0;
-            double opacity = reading.live ? 1 : 0.45;
+            double distance = Math.fabs (deviation);
+            double to_yellow = ((distance - IN_TUNE_CENTS) / (yellow_cents - IN_TUNE_CENTS)).clamp (0, 1);
+            double to_red = ((distance - yellow_cents) / (red_cents - yellow_cents)).clamp (0, 1);
+            double red = 0.16 + (0.94 - 0.16) * to_yellow + (0.90 - 0.94) * to_red;
+            double green = 0.72 + (0.71 - 0.72) * to_yellow + (0.22 - 0.71) * to_red;
+            double blue = 0.34 + (0.12 - 0.34) * to_yellow + (0.22 - 0.12) * to_red;
 
-            // The middle line spans both the strobe and the cents ruler.
-            cr.set_source_rgba (ink.red, ink.green, ink.blue, 0.12);
-            cr.rectangle (0, 0, width, 19);
-            cr.fill ();
+            cr.set_line_cap (Cairo.LineCap.ROUND);
+            cr.set_line_width (2);
+            if (reading.live)
+                cr.set_source_rgb (red, green, blue);
+            else
+                cr.set_source_rgba (ink.red, ink.green, ink.blue, 0.25);
+            cr.arc (center, arc_center_y, arc_radius,
+                -Math.PI / 2 - half_angle, -Math.PI / 2 + half_angle);
+            cr.stroke ();
 
-            if (has_note) {
-                cr.save ();
-                cr.rectangle (0, 0, width, 19);
-                cr.clip ();
-                cr.set_source_rgba (accent.red, accent.green, accent.blue, 0.72 * opacity);
-                for (double x = (phase - 1) * 24; x < width; x += 24) {
-                    cr.move_to (x + 8, 0);
-                    cr.line_to (x + 16, 0);
-                    cr.line_to (x + 8, 19);
-                    cr.line_to (x, 19);
-                    cr.close_path ();
-                    cr.fill ();
-                }
-                cr.restore ();
-            }
-
-            cr.set_line_width (1);
-            for (int tick = -10; tick <= 10; tick++) {
-                double x = center + span * tick / 20.0;
-                double top = tick == 0 ? 0 : tick % 5 == 0 ? 33 : 40;
-                cr.set_source_rgba (ink.red, ink.green, ink.blue, tick % 5 == 0 ? 0.7 : 0.35);
-                cr.move_to (x, top);
-                cr.line_to (x, height);
+            for (int tick = -2; tick <= 2; tick++) {
+                double angle = half_angle * tick / 2;
+                double x = center + arc_radius * Math.sin (angle);
+                double y = arc_center_y - arc_radius * Math.cos (angle);
+                double length = tick == 0 ? 13 : 5;
+                cr.set_source_rgba (ink.red, ink.green, ink.blue, tick == 0 ? 0.65 : 0.35);
+                cr.move_to (x, y);
+                cr.line_to (x - length * Math.sin (angle), y + length * Math.cos (angle));
                 cr.stroke ();
             }
 
-            if (has_note) {
-                double x = center + span * deviation / 100.0;
-                cr.set_source_rgba (accent.red, accent.green, accent.blue, opacity);
-                cr.move_to (x - 6, 24);
-                cr.line_to (x + 6, 24);
-                cr.line_to (x, 33);
-                cr.close_path ();
-                cr.fill ();
-            }
+            if (!reading.live)
+                return;
+
+            double angle = half_angle * deviation / 50;
+            cr.arc (center + arc_radius * Math.sin (angle),
+                arc_center_y - arc_radius * Math.cos (angle), radius, 0, 2 * Math.PI);
+            cr.set_source_rgb (red, green, blue);
+            cr.fill_preserve ();
+            cr.set_line_width (1);
+            cr.set_source_rgba (0, 0, 0, 0.55);
+            cr.stroke ();
         }
     }
 }
@@ -319,7 +302,6 @@ int main (string[] args) {
                 .tuner-display { padding: 16px; }
                 .tuner-note { font-size: 3.6em; font-weight: 800; }
                 .tuner-value { font-variant-numeric: tabular-nums; }
-                .tuner-meter { color: var(--accent-color); }
                 """);
             Gtk.StyleContext.add_provider_for_display (
                 Gdk.Display.get_default (), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);

@@ -1,11 +1,11 @@
 namespace Afinador {
     public enum InputState {
-        NO_AUDIO, WAITING, UNCERTAIN, CALIBRATING, DETECTED
+        NO_AUDIO, UNCERTAIN, DETECTED
     }
 
     public class AudioInput : Object {
         public signal void devices_changed ();
-        public signal void pitch (double hz, InputState state, double db);
+        public signal void pitch (double hz, InputState state);
         public signal void failed (string details);
 
         public GLib.ListStore devices { get; private set; }
@@ -19,7 +19,6 @@ namespace Afinador {
         bool monitoring;
 
         Yin yin = new Yin ();
-        public NoiseGate noise { get; private set; default = new NoiseGate (); }
         float[] ring = new float[Yin.FRAME];
         float[] frame = new float[Yin.FRAME];
         int position;
@@ -162,20 +161,14 @@ namespace Afinador {
             else if (last_samples != 0 && now - last_samples > 300000) {
                 last_samples = 0;
                 position = filled = 0;
-                noise.cancel ();
-                pitch (0, InputState.NO_AUDIO, -80);
+                pitch (0, InputState.NO_AUDIO);
             }
 
             if (received && filled == ring.length) {
                 for (int i = 0; i < ring.length; i++)
                     frame[i] = ring[(position + i) % ring.length];
-                double db = NoiseGate.measure (frame);
-                bool above_noise = noise.accepts (db, now);
-                double hz = above_noise ? yin.estimate (frame) : 0;
-                InputState state = noise.calibrating ? InputState.CALIBRATING :
-                    !above_noise ? InputState.WAITING :
-                    hz > 0 ? InputState.DETECTED : InputState.UNCERTAIN;
-                pitch (hz, state, db);
+                double hz = yin.estimate_with_noise_reduction (frame);
+                pitch (hz, hz > 0 ? InputState.DETECTED : InputState.UNCERTAIN);
             }
             return Source.CONTINUE;
         }
@@ -190,7 +183,6 @@ namespace Afinador {
             pipeline = null;
             last_samples = 0;
             position = filled = 0;
-            noise.reset ();
         }
 
         public void stop () {
