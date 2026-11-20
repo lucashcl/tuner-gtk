@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Afinador
+Comment=Afine instrumentos pelo microfone
+Exec=afinador
+Icon=io.github.afinador.Afinador
+Categories=AudioVideo;Audio;Music;
+Terminal=false
