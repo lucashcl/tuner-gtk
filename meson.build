@@ -3,7 +3,7 @@ project('afinador', ['vala', 'c'], version: '0.1.0',
 
 math = meson.get_compiler('c').find_library('m')
 gtk = dependency('gtk4', version: '>=4.16')
-adwaita = dependency('libadwaita-1', version: '>=1.5')
+adwaita = dependency('libadwaita-1', version: '>=1.8')
 gstreamer = dependency('gstreamer-1.0')
 gst_app = dependency('gstreamer-app-1.0')
 
@@ -20,3 +20,5 @@ install_data('io.github.afinador.Afinador.desktop',
   install_dir: get_option('datadir') / 'applications')
 install_data('assets/icon.svg', rename: 'io.github.afinador.Afinador.svg',
   install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps')
+install_data('assets/icon-symbolic.svg', rename: 'io.github.afinador.Afinador-symbolic.svg',
+  install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps')

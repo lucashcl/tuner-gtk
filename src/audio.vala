@@ -1,9 +1,10 @@
 namespace Afinador {
     public enum InputState {
-        NO_AUDIO, UNCERTAIN, DETECTED
+        NO_AUDIO, QUIET, UNCERTAIN, DETECTED
     }
 
     public class AudioInput : Object {
+        // Every signal is emitted on the main thread.
         public signal void devices_changed ();
         public signal void pitch (double hz, InputState state);
         public signal void failed (string details);
@@ -13,17 +14,28 @@ namespace Afinador {
 
         Gst.DeviceMonitor monitor = new Gst.DeviceMonitor ();
         Gst.Pipeline? pipeline;
-        Gst.App.Sink? sink;
         uint monitor_watch;
         uint pipeline_watch;
+        uint silence_watch;
         bool monitoring;
+        // Identifies the current pipeline so results queued by an older one are dropped.
+        // Only written while no streaming thread is running.
+        uint generation;
 
+        // Estimate about 30 times per second.
+        const int HOP = Yin.RATE / 30;
+        // A longer gap between buffers counts as lost input.
+        const int64 GAP_USEC = 300000;
+
+        // Analysis state, owned by the GStreamer streaming thread while capturing.
         Yin yin = new Yin ();
+        NoiseGate gate = new NoiseGate ();
         float[] ring = new float[Yin.FRAME];
         float[] frame = new float[Yin.FRAME];
         int position;
         int filled;
-        int64 last_samples;
+        int fresh;
+        int64 last_buffer;
 
         public AudioInput () {
             devices = new GLib.ListStore (typeof (Gst.Device));
@@ -89,23 +101,24 @@ namespace Afinador {
                 ? Gst.ElementFactory.make ("autoaudiosrc", null)
                 : device.create_element (null);
             if (source == null)
-                throw new IOError.FAILED ("A entrada de áudio não pôde ser aberta.");
+                throw new IOError.FAILED ("The audio input could not be opened.");
 
             var chain = (Gst.Bin) Gst.parse_bin_from_description (
-                "audioconvert ! audioresample ! audio/x-raw,format=%s,channels=1,rate=%d,layout=interleaved ! appsink name=audio sync=false max-buffers=4 drop=true".printf (
+                "audioconvert ! audioresample ! audio/x-raw,format=%s,channels=1,rate=%d,layout=interleaved ! appsink name=audio sync=false max-buffers=4 drop=true emit-signals=true".printf (
                     BYTE_ORDER == ByteOrder.LITTLE_ENDIAN ? "F32LE" : "F32BE", Yin.RATE), true);
 
             pipeline = new Gst.Pipeline (null);
             pipeline.add_many (source, chain);
             if (!source.link (chain))
-                throw new IOError.FAILED ("A entrada não pôde ser conectada ao afinador.");
+                throw new IOError.FAILED ("The input could not be connected to the tuner.");
 
-            sink = (Gst.App.Sink) chain.get_by_name ("audio");
+            var sink = (Gst.App.Sink) chain.get_by_name ("audio");
+            sink.new_sample.connect (on_new_sample);
             pipeline_watch = pipeline.get_bus ().add_watch (Priority.DEFAULT, (bus, message) => {
                 if (message.type != Gst.MessageType.ERROR && message.type != Gst.MessageType.EOS)
                     return Source.CONTINUE;
 
-                string details = "A entrada de áudio foi encerrada.";
+                string details = "The audio input was closed.";
                 if (message.type == Gst.MessageType.ERROR) {
                     Error error;
                     string debug;
@@ -118,59 +131,82 @@ namespace Afinador {
                 return Source.REMOVE;
             });
 
+            generation++;
+            reset_analysis ();
             if (pipeline.set_state (Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE)
-                throw new IOError.FAILED ("A captura de áudio não pôde ser iniciada.");
+                throw new IOError.FAILED ("Audio capture could not be started.");
         }
 
-        public bool poll () {
-            if (sink == null)
-                return Source.CONTINUE;
+        // Runs on the streaming thread.
+        Gst.FlowReturn on_new_sample (Gst.App.Sink sink) {
+            var sample = sink.pull_sample ();
+            if (sample == null)
+                return Gst.FlowReturn.EOS;
 
-            bool received = false;
-            for (int i = 0; i < 4; i++) {
-                var sample = sink.try_pull_sample (0);
-                if (sample == null)
-                    break;
-
-                var buffer = sample.get_buffer ();
-                if (buffer == null)
-                    continue;
-
-                Gst.MapInfo map;
-                if (!buffer.map (out map, Gst.MapFlags.READ))
-                    continue;
-
-                if (Gst.BufferFlags.DISCONT in buffer.get_flags ())
-                    position = filled = 0;
-
-                unowned uint8[] data = map.data;
-                float* values = (float*) data;
-                int count = data.length / (int) sizeof (float);
-                for (int offset = 0; offset < count; offset++) {
-                    ring[position] = values[offset];
-                    position = (position + 1) % ring.length;
-                }
-                filled = int.min (filled + count, ring.length);
-                received = true;
-                buffer.unmap (map);
-            }
+            var buffer = sample.get_buffer ();
+            if (buffer == null)
+                return Gst.FlowReturn.OK;
+            Gst.MapInfo map;
+            if (!buffer.map (out map, Gst.MapFlags.READ))
+                return Gst.FlowReturn.OK;
 
             int64 now = get_monotonic_time ();
-            if (received)
-                last_samples = now;
-            else if (last_samples != 0 && now - last_samples > 300000) {
-                last_samples = 0;
-                position = filled = 0;
-                pitch (0, InputState.NO_AUDIO);
-            }
+            if (Gst.BufferFlags.DISCONT in buffer.get_flags () ||
+                (last_buffer != 0 && now - last_buffer > GAP_USEC))
+                reset_analysis ();
+            last_buffer = now;
 
-            if (received && filled == ring.length) {
-                for (int i = 0; i < ring.length; i++)
-                    frame[i] = ring[(position + i) % ring.length];
-                double hz = yin.estimate_with_noise_reduction (frame);
-                pitch (hz, hz > 0 ? InputState.DETECTED : InputState.UNCERTAIN);
+            unowned uint8[] data = map.data;
+            float* values = (float*) data;
+            int count = data.length / (int) sizeof (float);
+            for (int offset = 0; offset < count; offset++) {
+                ring[position] = values[offset];
+                position = (position + 1) % ring.length;
             }
-            return Source.CONTINUE;
+            buffer.unmap (map);
+            filled = int.min (filled + count, ring.length);
+            fresh += count;
+            if (filled < ring.length || fresh < HOP)
+                return Gst.FlowReturn.OK;
+            fresh = 0;
+
+            for (int i = 0; i < ring.length; i++)
+                frame[i] = ring[(position + i) % ring.length];
+            double hz = 0;
+            var state = InputState.QUIET;
+            if (gate.admits (frame)) {
+                hz = yin.estimate_with_noise_reduction (frame);
+                state = hz > 0 ? InputState.DETECTED : InputState.UNCERTAIN;
+            }
+            deliver (hz, state, generation);
+            return Gst.FlowReturn.OK;
+        }
+
+        // Called from the streaming thread; hands the result to the main thread.
+        void deliver (double hz, InputState state, uint id) {
+            Idle.add (() => {
+                if (id == generation && pipeline != null) {
+                    watch_for_silence ();
+                    pitch (hz, state);
+                }
+                return Source.REMOVE;
+            });
+        }
+
+        void watch_for_silence () {
+            if (silence_watch != 0)
+                Source.remove (silence_watch);
+            silence_watch = Timeout.add ((uint) (GAP_USEC / 1000), () => {
+                silence_watch = 0;
+                pitch (0, InputState.NO_AUDIO);
+                return Source.REMOVE;
+            });
+        }
+
+        void reset_analysis () {
+            position = filled = fresh = 0;
+            last_buffer = 0;
+            gate.reset ();
         }
 
         void stop_capture () {
@@ -178,11 +214,13 @@ namespace Afinador {
                 Source.remove (pipeline_watch);
                 pipeline_watch = 0;
             }
+            if (silence_watch != 0) {
+                Source.remove (silence_watch);
+                silence_watch = 0;
+            }
+            // Setting the state to NULL waits for the streaming thread to stop.
             pipeline?.set_state (Gst.State.NULL);
-            sink = null;
             pipeline = null;
-            last_samples = 0;
-            position = filled = 0;
         }
 
         public void stop () {

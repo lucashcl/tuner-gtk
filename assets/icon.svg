@@ -1,4 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0891b2"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">A</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Front profile (4 px), darker than the top surface -->
+  <rect x="12" y="20" width="104" height="92" rx="16" fill="#9a9996"/>
+  <!-- Body -->
+  <rect x="12" y="16" width="104" height="92" rx="16" fill="#deddda"/>
+  <rect x="12" y="16" width="104" height="90" rx="16" fill="#f6f5f4"/>
+  <!-- Display -->
+  <rect x="22" y="26" width="84" height="56" rx="8" fill="#241f31"/>
+  <path d="M28.00 64.79A47 47 0 0 1 100.00 64.79" fill="none" stroke="#5e5c64" stroke-width="3" stroke-linecap="round"/>
+  <path d="M28.00 64.79L32.59 68.65" stroke="#9a9996" stroke-width="3" stroke-linecap="round"/>
+  <path d="M44.14 52.40L46.67 57.84" stroke="#9a9996" stroke-width="3" stroke-linecap="round"/>
+  <path d="M83.86 52.40L81.33 57.84" stroke="#9a9996" stroke-width="3" stroke-linecap="round"/>
+  <path d="M100.00 64.79L95.41 68.65" stroke="#9a9996" stroke-width="3" stroke-linecap="round"/>
+  <!-- Note name -->
+  <path d="M57 76L64 58L71 76M59.6 70H68.4" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- In-tune indicator -->
+  <circle cx="64" cy="48" r="7" fill="#33d17a"/>
+  <circle cx="64" cy="48" r="6" fill="none" stroke="#26a269" stroke-width="2"/>
+  <!-- Controls -->
+  <circle cx="40" cy="95" r="5" fill="#c0bfbc"/>
+  <circle cx="88" cy="95" r="5" fill="#c0bfbc"/>
+  <rect x="54" y="92" width="20" height="6" rx="3" fill="#c0bfbc"/>
 </svg>

@@ -108,19 +108,33 @@ namespace Afinador {
         }
     }
 
-    public enum Tuning {
-        CHROMATIC, GUITAR, DROP_D, BASS, UKULELE, VIOLIN;
+    public class Tuning : Object {
+        public string name { get; construct; }
+        int[] notes;
+
+        public Tuning (string name, int[] notes) {
+            Object (name: name);
+            this.notes = notes;
+        }
+
+        public bool chromatic {
+            get { return notes.length == 0; }
+        }
+
+        public static Tuning[] presets () {
+            return {
+                new Tuning ("Chromatic", {}),
+                new Tuning ("Guitar (standard)", { 40, 45, 50, 55, 59, 64 }),
+                new Tuning ("Guitar (drop D)", { 38, 45, 50, 55, 59, 64 }),
+                new Tuning ("Bass (4 strings)", { 28, 33, 38, 43 }),
+                new Tuning ("Ukulele", { 60, 64, 67, 69 }),
+                new Tuning ("Violin", { 55, 62, 69, 76 })
+            };
+        }
 
         public int target (double pitch) {
-            int[] notes;
-            switch (this) {
-                case GUITAR: notes = { 40, 45, 50, 55, 59, 64 }; break;
-                case DROP_D: notes = { 38, 45, 50, 55, 59, 64 }; break;
-                case BASS: notes = { 28, 33, 38, 43 }; break;
-                case UKULELE: notes = { 60, 64, 67, 69 }; break;
-                case VIOLIN: notes = { 55, 62, 69, 76 }; break;
-                default: return (int) Math.round (pitch);
-            }
+            if (chromatic)
+                return (int) Math.round (pitch);
 
             int closest = notes[0];
             foreach (int note in notes) {
@@ -131,17 +145,49 @@ namespace Afinador {
         }
     }
 
+    // Rejects frames that are too quiet to be a played note. The gate opens
+    // at a higher level than it closes so a decaying note does not flicker.
+    public class NoiseGate {
+        public const double OPEN_RMS = 0.004;   // about −48 dBFS
+        public const double CLOSE_RMS = 0.002;  // about −54 dBFS
+
+        bool open;
+
+        public static double rms (float[] samples) {
+            if (samples.length == 0)
+                return 0;
+            double sum = 0;
+            foreach (float sample in samples)
+                sum += (double) sample * sample;
+            return Math.sqrt (sum / samples.length);
+        }
+
+        public bool admits (float[] samples) {
+            open = rms (samples) >= (open ? CLOSE_RMS : OPEN_RMS);
+            return open;
+        }
+
+        public void reset () {
+            open = false;
+        }
+    }
+
     public class Reading : Object {
         const double HYSTERESIS = 0.12;
         const int CONFIRM_FRAMES = 3;
         const int NO_NOTE = -1;
 
         public double reference_hz { get; set; default = 440; }
-        public Tuning tuning { get; set; default = Tuning.CHROMATIC; }
+        public Tuning tuning { get; set; default = new Tuning ("Chromatic", {}); }
+        public double tolerance { get; set; default = 2; }
         public double frequency { get; private set; }
         public double cents { get; private set; }
         public int note { get; private set; default = NO_NOTE; }
         public bool live { get; private set; }
+
+        public bool in_tune {
+            get { return live && Math.fabs (cents) <= tolerance; }
+        }
 
         int pending = NO_NOTE;
         int frames;

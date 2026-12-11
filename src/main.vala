@@ -3,18 +3,17 @@ namespace Afinador {
         AudioInput audio = new AudioInput ();
         Reading reading = new Reading ();
         Adw.ComboRow input = new Adw.ComboRow ();
-        Adw.Banner banner = new Adw.Banner ("Não foi possível abrir a entrada de áudio.");
+        Adw.Banner banner = new Adw.Banner ("The audio input could not be opened.");
         Gtk.Label note = new Gtk.Label ("—");
         Gtk.Label frequency = new Gtk.Label ("— Hz");
         Gtk.Label cents = new Gtk.Label ("— cents");
-        Gtk.Label status = new Gtk.Label ("Aguardando uma nota");
+        Gtk.Label status = new Gtk.Label ("Waiting for a note");
         InputState input_state = InputState.NO_AUDIO;
         Gtk.DrawingArea meter = new Gtk.DrawingArea ();
         Gtk.StringList input_names;
+        Tuning[] tunings = Tuning.presets ();
         Gst.Device? active_device;
         bool updating_inputs;
-        uint poll_source;
-        const double IN_TUNE_CENTS = 2;
 
         const string[] NOTE_NAMES = { "C", "C♯", "D", "D♯", "E", "F",
                                       "F♯", "G", "G♯", "A", "A♯", "B" };
@@ -28,12 +27,13 @@ namespace Afinador {
             toolbar.add_top_bar (header);
 
             var menu = new GLib.Menu ();
-            menu.append ("_Preferências", "win.preferences");
-            menu.append ("_Sobre o Afinador", "win.about");
+            menu.append ("_Preferences", "win.preferences");
+            menu.append ("_Keyboard Shortcuts", "win.shortcuts");
+            menu.append ("_About Afinador", "win.about");
             var menu_button = new Gtk.MenuButton ();
             menu_button.icon_name = "open-menu-symbolic";
-            menu_button.tooltip_text = "Menu principal";
-            menu_button.update_property (Gtk.AccessibleProperty.LABEL, "Menu principal", -1);
+            menu_button.tooltip_text = "Main Menu";
+            menu_button.update_property (Gtk.AccessibleProperty.LABEL, "Main Menu", -1);
             menu_button.menu_model = menu;
             header.pack_end (menu_button);
 
@@ -41,6 +41,10 @@ namespace Afinador {
             var show_preferences = new SimpleAction ("preferences", null);
             show_preferences.activate.connect (() => preferences.present (this));
             add_action (show_preferences);
+
+            var show_shortcuts = new SimpleAction ("shortcuts", null);
+            show_shortcuts.activate.connect (() => build_shortcuts ().present (this));
+            add_action (show_shortcuts);
 
             var show_about = new SimpleAction ("about", null);
             show_about.activate.connect (() => {
@@ -54,7 +58,7 @@ namespace Afinador {
             toolbar.content = body;
             content = toolbar;
 
-            banner.button_label = "Tentar novamente";
+            banner.button_label = "Try Again";
             banner.button_clicked.connect (() => capture (active_device));
             body.append (banner);
 
@@ -119,26 +123,25 @@ namespace Afinador {
                 input_state = InputState.NO_AUDIO;
                 reading.update (0);
                 update_display ();
-                status.label = "Altere a entrada nas Preferências ou tente novamente";
+                status.label = "Choose another input in Preferences or try again";
                 banner.revealed = true;
             });
 
             audio.start_monitor ();
             refresh_inputs ();
             capture (null);
-            poll_source = Timeout.add (32, audio.poll);
         }
 
         Adw.PreferencesDialog build_preferences () {
             var dialog = new Adw.PreferencesDialog ();
-            dialog.title = "Preferências";
+            dialog.title = "Preferences";
             dialog.search_enabled = false;
             var page = new Adw.PreferencesPage ();
             dialog.add (page);
             var options = new Adw.PreferencesGroup ();
             page.add (options);
 
-            input.title = "Entrada de áudio";
+            input.title = "Audio Input";
             options.add (input);
             input.notify["selected"].connect (() => {
                 if (updating_inputs || input.selected >= input_names.get_n_items ())
@@ -149,17 +152,20 @@ namespace Afinador {
             });
 
             var tuning = new Adw.ComboRow ();
-            tuning.title = "Afinação";
-            tuning.model = new Gtk.StringList ({ "Cromática", "Violão padrão", "Violão Drop D",
-                                                 "Baixo de 4 cordas", "Ukulele", "Violino" });
+            tuning.title = "Tuning";
+            var tuning_names = new Gtk.StringList (null);
+            foreach (var preset in tunings)
+                tuning_names.append (preset.name);
+            tuning.model = tuning_names;
+            reading.tuning = tunings[0];
             tuning.notify["selected"].connect (() => {
-                reading.tuning = (Tuning) tuning.selected;
+                reading.tuning = tunings[tuning.selected];
                 reset_reading ();
             });
             options.add (tuning);
 
             var reference = new Adw.SpinRow.with_range (400, 480, 0.1);
-            reference.title = "Referência A4 (Hz)";
+            reference.title = "A4 Reference (Hz)";
             reference.digits = 1;
             reference.value = reading.reference_hz;
             reference.notify["value"].connect (() => {
@@ -168,11 +174,33 @@ namespace Afinador {
             });
             options.add (reference);
 
+            var tolerance = new Adw.SpinRow.with_range (0.5, 10, 0.5);
+            tolerance.title = "In-Tune Tolerance (cents)";
+            tolerance.subtitle = "How close to the target a note counts as in tune";
+            tolerance.digits = 1;
+            tolerance.value = reading.tolerance;
+            tolerance.notify["value"].connect (() => {
+                reading.tolerance = tolerance.value;
+                update_display ();
+            });
+            options.add (tolerance);
+
+            return dialog;
+        }
+
+        Adw.ShortcutsDialog build_shortcuts () {
+            var section = new Adw.ShortcutsSection (null);
+            section.add (new Adw.ShortcutsItem.from_action ("Preferences", "win.preferences"));
+            section.add (new Adw.ShortcutsItem.from_action ("Keyboard Shortcuts", "win.shortcuts"));
+            section.add (new Adw.ShortcutsItem.from_action ("Close Window", "window.close"));
+            section.add (new Adw.ShortcutsItem.from_action ("Quit", "app.quit"));
+            var dialog = new Adw.ShortcutsDialog ();
+            dialog.add (section);
             return dialog;
         }
 
         void refresh_inputs () {
-            var names = new Gtk.StringList ({ "Padrão do sistema" });
+            var names = new Gtk.StringList ({ "System Default" });
             uint selection = 0;
             for (uint i = 0; i < audio.devices.get_n_items (); i++) {
                 var device = (Gst.Device) audio.devices.get_item (i);
@@ -201,7 +229,6 @@ namespace Afinador {
         }
 
         protected override bool close_request () {
-            Source.remove (poll_source);
             audio.stop ();
             return base.close_request ();
         }
@@ -222,12 +249,12 @@ namespace Afinador {
                 cents.label = "%+.1f cents".printf (reading.cents);
             }
             if (reading.live) {
-                status.label = Math.fabs (reading.cents) <= IN_TUNE_CENTS ? "Afinado" :
-                    reading.cents < 0 ? "Abaixo da nota" : "Acima da nota";
+                status.label = reading.in_tune ? "In tune" :
+                    reading.cents < 0 ? "Flat" : "Sharp";
             } else {
-                string message = input_state == InputState.UNCERTAIN ? "Sinal incerto" :
-                    input_state == InputState.DETECTED ? "Confirmando a nota" : "Aguardando uma nota";
-                status.label = reading.note >= 0 ? "%s · Última leitura".printf (message) : message;
+                string message = input_state == InputState.UNCERTAIN ? "Uncertain signal" :
+                    input_state == InputState.DETECTED ? "Confirming the note" : "Waiting for a note";
+                status.label = reading.note >= 0 ? "%s · Last reading".printf (message) : message;
             }
             meter.queue_draw ();
         }
@@ -250,7 +277,8 @@ namespace Afinador {
 
             double deviation = reading.cents.clamp (-50, 50);
             double distance = Math.fabs (deviation);
-            double to_yellow = ((distance - IN_TUNE_CENTS) / (yellow_cents - IN_TUNE_CENTS)).clamp (0, 1);
+            double in_tune = reading.tolerance;
+            double to_yellow = ((distance - in_tune) / (yellow_cents - in_tune)).clamp (0, 1);
             double to_red = ((distance - yellow_cents) / (red_cents - yellow_cents)).clamp (0, 1);
             double red = 0.16 + (0.94 - 0.16) * to_yellow + (0.90 - 0.94) * to_red;
             double green = 0.72 + (0.71 - 0.72) * to_yellow + (0.22 - 0.71) * to_red;
@@ -295,6 +323,18 @@ namespace Afinador {
 int main (string[] args) {
     Gst.init (ref args);
     var app = new Adw.Application ("io.github.afinador.Afinador", ApplicationFlags.DEFAULT_FLAGS);
+    var quit = new SimpleAction ("quit", null);
+    quit.activate.connect (() => {
+        // Closing the windows stops audio capture before the application exits.
+        foreach (var window in app.get_windows ())
+            window.close ();
+    });
+    app.add_action (quit);
+    app.set_accels_for_action ("app.quit", { "<Control>q" });
+    app.set_accels_for_action ("window.close", { "<Control>w" });
+    app.set_accels_for_action ("win.preferences", { "<Control>comma" });
+    app.set_accels_for_action ("win.shortcuts", { "<Control>question" });
+
     app.activate.connect (() => {
         if (app.active_window == null) {
             var css = new Gtk.CssProvider ();

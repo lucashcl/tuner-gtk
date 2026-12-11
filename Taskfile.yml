@@ -1,0 +1,65 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Build the application with Meson
+    cmds:
+      - meson setup build --prefix=/usr --reconfigure
+      - meson compile -C build
+
+  test:
+    desc: Build the application and run its Meson tests
+    cmds:
+      - task: build
+      - meson test -C build --print-errorlogs
+
+  run:
+    desc: Build and run the application
+    cmds:
+      - task: build
+      - ./build/afinador
+
+  appimage:
+    desc: Build and package the application as an AppImage
+    vars:
+      GST_PLUGINS: coreelements app audiotestsrc audioconvert audioresample autodetect pipewire pulseaudio alsa
+    cmds:
+      - task: build
+      - rm -rf AppDir
+      - |-
+        set -eu
+        DESTDIR="$PWD/AppDir" meson install -C build
+        # The bundled libgstreamer looks for plugins next to itself, so ship the
+        # ones the tuner uses and keep their registry apart from the system one.
+        printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"' 'export GST_PLUGIN_SYSTEM_PATH_1_0="$HERE/usr/lib/gstreamer-1.0"' 'export GST_PLUGIN_SCANNER_1_0="$HERE/usr/libexec/gstreamer-1.0/gst-plugin-scanner"' 'export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/afinador/gstreamer-registry.bin"' 'exec "$HERE/usr/bin/afinador" "$@"' > AppDir/AppRun
+        chmod +x AppDir/AppRun
+
+        gst_plugins="$(pkg-config --variable=pluginsdir gstreamer-1.0)"
+        gst_helpers="$(pkg-config --variable=libexecdir gstreamer-1.0)/gstreamer-1.0"
+        mkdir -p AppDir/usr/lib/gstreamer-1.0 AppDir/usr/libexec/gstreamer-1.0
+        for plugin in {{.GST_PLUGINS}}; do
+          cp "$gst_plugins/libgst$plugin.so" AppDir/usr/lib/gstreamer-1.0/
+        done
+        cp "$gst_helpers/gst-plugin-scanner" AppDir/usr/libexec/gstreamer-1.0/
+
+        mkdir -p .tools
+        deploy_tool="$PWD/.tools/linuxdeploy-x86_64.AppImage"
+        if [ ! -x "$deploy_tool" ]; then
+          curl -fL --retry 3 -o "$deploy_tool" https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          chmod +x "$deploy_tool"
+        fi
+        export APPIMAGE_EXTRACT_AND_RUN=1
+        if [ ! -x .tools/squashfs-root/plugins/linuxdeploy-plugin-appimage/appimagetool-prefix/usr/bin/appimagetool ]; then
+          (cd .tools && ./linuxdeploy-x86_64.AppImage --appimage-extract >/dev/null)
+        fi
+        export PATH="$PWD/.tools/squashfs-root/plugins/linuxdeploy-plugin-appimage/appimagetool-prefix/usr/bin:$PATH"
+        "$deploy_tool" --appdir AppDir \
+          --deploy-deps-only AppDir/usr/lib/gstreamer-1.0 \
+          --deploy-deps-only AppDir/usr/libexec/gstreamer-1.0
+        # appimagetool needs a PNG .DirIcon.
+        if command -v rsvg-convert >/dev/null; then
+          rsvg-convert -w 256 -h 256 -o AppDir/.DirIcon assets/icon.svg
+        else
+          magick -background none -density 384 assets/icon.svg -resize 256x256 PNG:AppDir/.DirIcon
+        fi
+        ARCH=x86_64 appimagetool --comp zstd AppDir Afinador-x86_64.AppImage

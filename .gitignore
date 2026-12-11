@@ -1,1 +1,4 @@
 /build/
+/AppDir/
+/.tools/
+/*.AppImage
