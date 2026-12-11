@@ -1,9 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Afinador
+GenericName=Instrument Tuner
+GenericName[pt_BR]=Afinador de instrumentos
 Comment=Tune instruments with your microphone
 Comment[pt_BR]=Afine instrumentos pelo microfone
+Keywords=tuner;tuning;pitch;guitar;bass;ukulele;violin;chromatic;microphone;music;afinador;afinar;
+Keywords[pt_BR]=afinador;afinar;tuner;violão;guitarra;baixo;violino;cromático;microfone;música;
 Exec=afinador
 Icon=io.github.afinador.Afinador
-Categories=AudioVideo;Audio;Music;
+Categories=AudioVideo;Audio;Music;GTK;
+StartupNotify=true
 Terminal=false

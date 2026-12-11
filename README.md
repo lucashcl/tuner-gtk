@@ -1,8 +1,37 @@
-<img src="assets/icon.svg" width="64" height="64" alt="Ícone do Afinador">
+<p align="center">
+  <img src="assets/icon.svg" width="96" height="96" alt="Ícone do Afinador">
+</p>
 
-# Afinador
+<h1 align="center">Afinador</h1>
 
-Afinador para Linux em Vala, GTK 4 e Libadwaita. O GStreamer captura áudio da entrada escolhida e o algoritmo YIN estima a frequência fundamental. A captura fica no aplicativo e não é gravada.
+<p align="center">
+  Afinador cromático e de instrumentos para Linux, feito com Vala, GTK 4 e Libadwaita.
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/in-tune.png" width="300" alt="Afinador mostrando E4 afinado, em verde">
+  <img src="docs/screenshots/flat.png" width="300" alt="Afinador mostrando E4 abaixo do alvo, em vermelho">
+</p>
+
+## Recursos
+
+- Detecção de altura em tempo real com o algoritmo YIN, sem gravar o áudio.
+- Modo **Chromatic** e afinações de **Guitar** (standard e drop D), **Bass**, **Ukulele** e **Violin**.
+- Medidor em arco de ±50 cents com cor que vai de verde a vermelho conforme o desvio.
+- Referência A4 ajustável (400–480 Hz) e tolerância de afinação configurável.
+- Seleção de entrada de áudio com atualização automática ao plugar ou remover dispositivos.
+- Noise gate para ignorar ruído de fundo.
+- Interface adaptável ao tema claro e escuro do GNOME, e pacote AppImage.
+
+## Capturas de tela
+
+| Em espera | Abaixo do alvo | Afinado | Acima do alvo |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/idle.png" width="220" alt="Em espera"> | <img src="docs/screenshots/flat.png" width="220" alt="Abaixo do alvo"> | <img src="docs/screenshots/in-tune.png" width="220" alt="Afinado"> | <img src="docs/screenshots/sharp.png" width="220" alt="Acima do alvo"> |
+
+## Como funciona
+
+O GStreamer captura o áudio da entrada escolhida, o algoritmo YIN estima a frequência fundamental e o aplicativo converte o resultado em nota e desvio em cents. A captura fica no aplicativo e não é gravada.
 
 ## Compilar no Fedora
 
